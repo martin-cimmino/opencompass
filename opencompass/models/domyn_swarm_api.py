@@ -19,10 +19,7 @@ from ..utils.logging import get_logger
 sys.path.append(
     os.environ.get("ROOT") or os.path.abspath(__file__).split("/suites/")[0]
 )
-try:  # token_budget now lives in the domyn_evals package
-    from domyn_evals import token_budget
-except ImportError:  # orchestrator predating the move
-    import token_budget
+from domyn_evals import token_budget
 
 from .base_api import BaseAPIModel
 
@@ -86,6 +83,7 @@ class DomynSwarm(BaseAPIModel):
             organization="-",
             project="-",
             timeout=timeout,
+            max_retries=0,
         )
 
     def generate(
@@ -106,12 +104,10 @@ class DomynSwarm(BaseAPIModel):
         @tenacity.retry(
             wait=tenacity.wait_exponential(multiplier=1, min=10, max=60),
             stop=tenacity.stop_after_attempt(10),
-            retry=tenacity.retry_if_exception_type(
-                (openai.APITimeoutError, openai.InternalServerError)
-            ),
+            retry=tenacity.retry_if_exception_type(openai.InternalServerError),
             reraise=True,
             before_sleep=lambda retry_state: print(
-                f"Retrying due to timeout, attempt {retry_state.attempt_number}..."
+                f"Retrying after server error, attempt {retry_state.attempt_number}..."
             ),
         )
         async def complete(messages) -> list[str]:
@@ -167,6 +163,12 @@ class DomynSwarm(BaseAPIModel):
                     return f"<think>{reasoning}</think>{content}"
                 return content
 
+            except openai.APITimeoutError:
+                logger.warning(
+                    f"Request exceeded the {self.client.timeout}s timeout; "
+                    "recording an empty completion."
+                )
+                return ""
             except openai.BadRequestError:
                 traceback.print_exc()
                 return ""
